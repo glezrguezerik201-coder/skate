@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Skate de bolsillo</title>
+<meta name="claude:search" content="Juego de skate para el móvil. Se mueve el teléfono como si fuera la tabla y el giroscopio detecta ollies, kickflips y shove-its, con puntos y combos.">
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Rubik+Spray+Paint&family=Rubik:wght@500;800&display=swap');
+:root{box-sizing:border-box;color-scheme:light;--suelo:#b9bec4;--tinta:#17181c;--grip:#202126;--pintura:#ff4f8b;--rueda:#ffd23f;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--suelo:#34373f;--tinta:#f2f3f5;--grip:#0d0e11}}
+:root[data-theme="dark"]{color-scheme:dark;--suelo:#34373f;--tinta:#f2f3f5;--grip:#0d0e11}
+html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none}
+*{box-sizing:border-box;user-select:none}
+body{background:var(--suelo);color:var(--tinta);font-family:Rubik,sans-serif;display:flex;flex-direction:column;align-items:center;text-align:center;touch-action:none}
+header{width:100%;display:flex;justify-content:space-between;padding:14px 20px;font-weight:800}
+#truco{font-family:'Rubik Spray Paint',Impact,sans-serif;font-size:clamp(34px,11vw,56px);line-height:1;min-height:2.1em;margin:0;padding:0 12px;display:flex;align-items:center}
+.escena{flex:1;display:flex;align-items:center;justify-content:center;perspective:800px;width:100%;min-height:0}
+#tabla{width:min(34vw,140px);height:min(52vh,420px);position:relative;transform-style:preserve-3d}
+.cara{position:absolute;inset:0;border-radius:70px;backface-visibility:hidden;border:5px solid var(--rueda)}
+.arriba{background:radial-gradient(#ffffff22 1px,transparent 1.5px) 0 0/7px 7px,var(--grip)}
+.abajo{background:repeating-linear-gradient(35deg,var(--pintura) 0 28px,#7b2ff7 28px 56px);transform:rotateY(180deg)}
+.abajo i{position:absolute;left:-12px;right:-12px;height:30px;top:17%;border-radius:8px;background:linear-gradient(90deg,var(--rueda) 24px,#9aa 24px calc(100% - 24px),var(--rueda) 0)}
+.abajo i+i{top:auto;bottom:17%}
+.tornillos{position:absolute;left:28%;right:28%;top:17%;bottom:17%;border-block:8px dotted #9aa}
+p{margin:6px 20px;font-size:15px;min-height:2.6em}
+button{font:800 17px Rubik,sans-serif;background:var(--pintura);color:#17181c;border:0;border-radius:12px;padding:14px 26px;margin:0 0 12px}
+#aire{background:var(--rueda);padding:10px 18px;font-size:15px}
+button:focus-visible{outline:3px solid var(--tinta)}
+</style>
+<link rel="manifest" href="manifest.json">
+<style>#aire{display:none}</style>
+</head>
+<body>
+<header><span>Puntos <b id="pts">0</b></span><span>Récord <b id="rec">0</b></span></header>
+<h1 id="truco">Skate de bolsillo</h1>
+<div class="escena"><div id="tabla"><div class="cara arriba"><div class="tornillos"></div></div><div class="cara abajo"><i></i><i></i></div></div></div>
+<p id="ayuda">Sujeta bien el móvil, plano y con la pantalla hacia arriba. Haz giros cortos de muñeca, sin lanzarlo.</p>
+<button id="btn">Empezar a patinar</button>
+<button id="aire">Modo al aire: apagado</button>
+<script>
+const $=id=>document.getElementById(id);
+let pts=0,rec=0,combo=0,ultimo=0,activo=false,g=null,pausa=0,hayGiro=false,audio;
+try{rec=+localStorage.getItem('skateRec')||0}catch(e){}
+$('rec').textContent=rec;
+
+function sonido(f){
+  if(!audio)return;
+  const o=audio.createOscillator(),v=audio.createGain(),t=audio.currentTime;
+  o.type='square';o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(60,t+.15);
+  v.gain.setValueAtTime(.2,t);v.gain.exponentialRampToValueAtTime(.001,t+.16);
+  o.connect(v).connect(audio.destination);o.start(t);o.stop(t+.17);
+}
+
+function hacer(nombre,valor,x,y,z){
+  const ahora=Date.now();
+  combo=ahora-ultimo<2500?combo+1:1;ultimo=ahora;
+  pts+=valor*combo;
+  $('pts').textContent=pts;
+  $('truco').textContent=nombre+(combo>1?' x'+combo:'');
+  if(pts>rec){rec=pts;$('rec').textContent=rec;try{localStorage.setItem('skateRec',rec)}catch(e){}}
+  $('tabla').animate([
+    {transform:'translateY(0) rotateX(0) rotateY(0) rotateZ(0)'},
+    {transform:`translateY(-70px) rotateX(${x||25}deg) rotateY(${y/2}deg) rotateZ(${z/2}deg)`},
+    {transform:`translateY(0) rotateX(${Math.abs(x)>=360?x:0}deg) rotateY(${y}deg) rotateZ(${z}deg)`}
+  ],{duration:600,easing:'ease-out'});
+  sonido(200+valor);
+  if(navigator.vibrate)navigator.vibrate(60);
+}
+
+// p = giro máximo alcanzado en cada eje (grados)
+function reconocer(p){
+  const ax=Math.abs(p.x),ay=Math.abs(p.y),az=Math.abs(p.z),sy=Math.sign(p.y),sz=Math.sign(p.z);
+  const flip=ay>65,shove=az>50,veces=ay>330?'Triple ':ay>200?'Doble ':'';
+  const nf=ay>330?3:ay>200?2:1;
+  if(ax>110&&ax>ay&&ax>az)return hacer('Impossible',500,360,0,0);
+  if(flip&&shove){
+    if(ay>110&&az>110)return hacer(veces+'360 flip',600*nf,0,360*nf*sy,360*sz);
+    return hacer(veces+(sy<0?'Varial kickflip':'Hardflip'),350*nf,0,360*nf*sy,180*sz);
+  }
+  if(flip)return hacer(veces+(sy<0?'Kickflip':'Heelflip'),200*nf,0,360*nf*sy,0);
+  if(shove){
+    if(az>220)return hacer('540 shove-it',450,0,0,540*sz);
+    if(az>125)return hacer('360 shove-it',300,0,0,360*sz);
+    return hacer('Pop shove-it',150,0,0,180*sz);
+  }
+  if(ax>25)return hacer(p.x>0?'Ollie':'Nollie',100,p.x>0?40:-40,0,0);
+  if(Math.max(ax,ay,az)>10)return hacer('Tic-tac',50,0,0,p.z>0?30:-30);
+}
+
+let postura='',desde=0,hecha='';
+function otros(e,fuerza,t){
+  const l=e.acceleration,a=e.accelerationIncludingGravity;
+  if(l&&l.x!==null&&fuerza<80&&t>pausa&&Math.hypot(l.x,l.y,l.z)>9){
+    const x=Math.abs(l.x),y=Math.abs(l.y),z=Math.abs(l.z);
+    pausa=t+500;
+    if(x>y&&x>z)hacer('Powerslide',80,0,0,90);
+    else if(y>z)hacer('Impulso',40,0,0,0);
+    else hacer('Salto',80,20,0,0);
+    return;
+  }
+  if(!a||a.x===null)return;
+  const p=fuerza>30?'':a.z<-7?'Darkslide':Math.abs(a.x)>7?'Grind de canto':a.y>3.5&&a.y<8?'Manual':a.y<-3.5&&a.y>-8?'Nose manual':'';
+  if(p!==postura){postura=p;desde=t;if(!p&&fuerza<30)hecha=''}
+  else if(p&&p!==hecha&&t-desde>700){hecha=p;hacer(p,120,0,0,0)}
+}
+
+let aire=false,vuelo=null;
+$('aire').onclick=()=>{
+  if(!aire&&!$('aire').dataset.ok){
+    $('aire').dataset.ok=1;
+    $('ayuda').textContent='Puedes romper el móvil. Solo sobre una cama, con funda, bajito y sin nadie cerca. Pulsa otra vez para activarlo.';
+    return;
+  }
+  aire=!aire;g=null;vuelo=null;
+  $('aire').textContent='Modo al aire: '+(aire?'encendido':'apagado');
+  $('ayuda').textContent=aire?'Pulsa Empezar si no lo has hecho. Lanza bajito sobre la cama y deja que gire.':'Trucos con la muñeca, sin soltar el móvil.';
+};
+
+function volar(e,v,t){
+  const a=e.accelerationIncludingGravity;
+  if(!a||a.x===null)return;
+  const m=Math.hypot(a.x,a.y,a.z);
+  if(!vuelo){
+    if(m<3.5)vuelo={ini:t,antes:t,x:0,y:0,z:0};
+    return;
+  }
+  const dt=Math.min((t-vuelo.antes)/1000,.05);vuelo.antes=t;
+  for(const k in v)vuelo[k]+=v[k]*dt;
+  if(m<7&&t-vuelo.ini<1500)return;
+  const f=vuelo,s=(t-f.ini)/1000;vuelo=null;
+  if(s<.18||s>=1.5)return;
+  const z=Math.abs(f.z)>300?150:Math.abs(f.z)>130?90:0;
+  const y=Math.abs(f.y)>250?(z>90?150:90):0;
+  const x=Math.abs(f.x)>250?150:(!y&&!z?45:0);
+  reconocer({x:x,y:y*Math.sign(f.y),z:z*Math.sign(f.z)});
+  $('ayuda').textContent='En el aire '+s.toFixed(2)+' s, unos '+Math.round(981*s*s/8)+' cm de altura.';
+}
+
+function mover(e){
+  const r=e.rotationRate;
+  if(!r||r.alpha===null)return;
+  hayGiro=true;
+  const t=performance.now(),v={x:r.alpha||0,y:r.beta||0,z:r.gamma||0};
+  if(aire)return volar(e,v,t);
+  if(!g)otros(e,Math.hypot(v.x,v.y,v.z),t);
+  const fuerza=Math.hypot(v.x,v.y,v.z);
+  if(!g){
+    if(t>pausa&&fuerza>120)g={ini:t,antes:t,quieto:t,a:{x:0,y:0,z:0},p:{x:0,y:0,z:0}};
+    else return;
+  }
+  const dt=Math.min((t-g.antes)/1000||.016,.05);g.antes=t;
+  for(const k in v){
+    g.a[k]+=v[k]*dt;
+    if(Math.abs(g.a[k])>Math.abs(g.p[k]))g.p[k]=g.a[k];
+  }
+  if(fuerza>90)g.quieto=t;
+  if(t-g.quieto>130||t-g.ini>900){
+    reconocer(g.p);g=null;
+    pausa=t+350; // ignora el gesto de volver a la posición
+  }
+}
+
+$('btn').onclick=async()=>{
+  try{audio=audio||new AudioContext();audio.resume()}catch(e){}
+  try{await document.documentElement.requestFullscreen();await screen.orientation.lock('portrait')}catch(e){}
+  try{if(window.DeviceMotionEvent&&DeviceMotionEvent.requestPermission)await DeviceMotionEvent.requestPermission()}catch(e){}
+  if(!activo){addEventListener('devicemotion',mover);activo=true}
+  $('btn').hidden=true;
+  $('truco').textContent='¡Dale!';
+  $('ayuda').textContent='Cabecea: ollie. Inclina de lado: kickflip o heelflip. Gira como un volante: shove-it. Mantén una postura: manual o grind. Sacude: powerslide o salto.';
+  setTimeout(()=>{if(!hayGiro)$('ayuda').textContent='No llega señal del giroscopio. Abre la página en Chrome. Mientras, desliza el dedo para hacer trucos.'},1500);
+};
+
+// Respaldo con el dedo
+let ini=null;
+addEventListener('pointerdown',e=>ini=e.target.closest('button')?null:[e.clientX,e.clientY]);
+addEventListener('pointerup',e=>{
+  if(!ini)return;
+  const dx=e.clientX-ini[0],dy=e.clientY-ini[1];ini=null;
+  if(Math.hypot(dx,dy)<40)return;
+  if(Math.abs(dx)>Math.abs(dy)*2)reconocer({x:0,y:90*Math.sign(dx),z:0});
+  else if(Math.abs(dy)>Math.abs(dx)*2)reconocer({x:dy<0?45:-45,y:0,z:0});
+  else reconocer({x:0,y:0,z:90*Math.sign(dx)});
+});
+</script>
+<script>if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js')</script>
+</body>
+</html>
